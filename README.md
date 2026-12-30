@@ -96,6 +96,7 @@ After=bluetooth.target
 
 [Service]
 Type=simple
+ExecStartPre=/usr/bin/bluetoothctl connect YOUR_AIRPODS_MAC
 ExecStart=/path/to/handoff/build/airpods-handoff YOUR_AIRPODS_MAC
 Restart=on-failure
 
@@ -109,6 +110,41 @@ systemctl --user start airpods-handoff
 
 # Check status
 systemctl --user status airpods-handoff
+```
+
+The `ExecStartPre` line matters: the daemon resolves its PulseAudio card and sink by
+matching the AirPods MAC against `pactl list` output (`media/pulseaudio.h`), so when the
+AirPods are not actually connected as an audio device, startup logs show
+`No sink name, falling back to profile cycling` followed by
+`No card name, cannot cycle profiles`, and handoff cannot work.
+
+### Template unit variant
+
+A reader on issue #2 (@Xgames123) shared this template-unit variant, which they use
+themselves: the MAC becomes the unit instance and `%i` passes it to the daemon (the same
+`<AirPods_MAC_Address>` argument `main()` expects), so getting new AirPods only means
+re-enabling with a new instance name instead of editing the service file.
+
+```bash
+cat > ~/.config/systemd/user/airpods-handoff@.service << EOF
+[Unit]
+Description=AirPods Linux-Apple Handoff
+After=bluetooth.target
+
+[Service]
+Type=simple
+
+ExecStartPre=/usr/bin/bluetoothctl connect %i
+ExecStart=/path/to/handoff/build/airpods-handoff %i
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+EOF
+
+# Enable and start (the MAC attaches directly to the @ as the instance name)
+systemctl --user enable airpods-handoff@YOUR_AIRPODS_MAC
+systemctl --user start airpods-handoff@YOUR_AIRPODS_MAC
 ```
 
 ## Logs
@@ -129,6 +165,10 @@ journalctl --user -u airpods-handoff -f
 - Check AirPods are connected: `bluetoothctl info YOUR_MAC`
 - Verify A2DP profile is active: `pactl list cards | grep -A 50 bluez`
 - Check logs for errors
+
+**`No card name` / `No sink name` in the logs** (as reported in issue #2):
+- The AirPods are paired but not connected as an audio device: `bluetoothctl connect YOUR_MAC`
+- Confirm the bluez card shows up afterwards: `pactl list cards | grep bluez`
 
 **Permission denied:**
 - Add user to `bluetooth` group: `sudo usermod -a -G bluetooth $USER`
